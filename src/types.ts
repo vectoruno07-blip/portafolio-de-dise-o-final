@@ -14,6 +14,7 @@ export interface ProjectItem {
   images?: string[];
   imageAlt?: string;
   featured?: boolean;
+  externalUrl?: string;
 }
 
 export interface CategoryInfo {

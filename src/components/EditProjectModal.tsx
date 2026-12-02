@@ -54,7 +54,8 @@ export const EditProjectModal: React.FC = () => {
     features: [],
     imageUrl: 'https://images.unsplash.com/photo-1542744094-3a31f272c490?w=800&auto=format&fit=crop&q=80',
     images: [],
-    featured: false
+    featured: false,
+    externalUrl: ''
   });
 
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
@@ -133,7 +134,8 @@ export const EditProjectModal: React.FC = () => {
         features: editingProject.features || [],
         imageUrl: editingProject.imageUrl || '',
         images: initialImages,
-        featured: !!editingProject.featured
+        featured: !!editingProject.featured,
+        externalUrl: editingProject.externalUrl || ''
       });
       setGalleryImages(initialImages);
       setNewImageUrlInput('');
@@ -321,7 +323,8 @@ export const EditProjectModal: React.FC = () => {
       imageUrl: finalPrimaryImage,
       images: galleryImages.length > 0 ? galleryImages : [finalPrimaryImage].filter(Boolean),
       tools: processedTools,
-      features: processedFeatures
+      features: processedFeatures,
+      externalUrl: formData.externalUrl?.trim() || ''
     };
 
     if (isCreatingNew) {
@@ -859,6 +862,22 @@ export const EditProjectModal: React.FC = () => {
               value={featuresInput}
               onChange={(e) => setFeaturesInput(e.target.value)}
               placeholder="Versión monocromo y policromo&#10;Manual de normas gráficas&#10;Archivos vectoriales para impresión"
+              className={`w-full px-3.5 py-2 text-sm border rounded-xl focus:ring-2 focus:ring-pink-500 focus:outline-none ${
+                isDark ? 'bg-[#090a0f] border-white/10 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+              }`}
+            />
+          </div>
+
+          {/* External Site URL */}
+          <div>
+            <label className={`block text-xs font-bold mb-1.5 ${isDark ? 'text-neutral-300' : 'text-slate-700'}`}>
+              Enlace a Sitio Externo (Opcional - ej. Calaméo, Behance, Web)
+            </label>
+            <input
+              type="url"
+              value={formData.externalUrl || ''}
+              onChange={(e) => setFormData({ ...formData, externalUrl: e.target.value })}
+              placeholder="https://calameo.com/read/... o https://tu-sitio.com"
               className={`w-full px-3.5 py-2 text-sm border rounded-xl focus:ring-2 focus:ring-pink-500 focus:outline-none ${
                 isDark ? 'bg-[#090a0f] border-white/10 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
               }`}

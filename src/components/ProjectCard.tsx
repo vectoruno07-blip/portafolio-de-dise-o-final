@@ -266,6 +266,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, index = 0 }) 
             )}
           </button>
 
+          {project.externalUrl && (
+            <a
+              href={project.externalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className={`p-2 rounded-xl transition-colors border cursor-pointer flex items-center justify-center shrink-0 ${
+                isDark
+                  ? 'bg-white/5 hover:bg-pink-500/20 text-neutral-300 hover:text-pink-400 border-white/10'
+                  : 'bg-slate-50 hover:bg-pink-50 text-slate-700 hover:text-pink-600 border-slate-200'
+              }`}
+              title="Visitar Sitio Externo"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+
           {/* Edit Mode Quick Actions */}
           {isEditMode && (
             <div className="flex items-center gap-1">

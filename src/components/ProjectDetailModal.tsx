@@ -14,7 +14,8 @@ import {
   Share2,
   ChevronLeft,
   ChevronRight,
-  Images
+  Images,
+  ExternalLink
 } from 'lucide-react';
 
 export const ProjectDetailModal: React.FC = () => {
@@ -246,26 +247,53 @@ export const ProjectDetailModal: React.FC = () => {
           )}
 
           {/* Tools Used */}
-          {viewingProject.tools && viewingProject.tools.length > 0 && (
-            <div>
-              <h4 className={`text-xs font-bold uppercase tracking-wider mb-2.5 ${
-                isDark ? 'text-neutral-400' : 'text-slate-500'
-              }`}>
-                Herramientas &amp; Técnicas
-              </h4>
-              <div className="flex flex-wrap gap-2">
-                {viewingProject.tools.map((t, idx) => (
-                  <span key={idx} className={`text-xs font-medium px-3.5 py-1 rounded-xl border ${
-                    isDark 
-                      ? 'bg-white/5 border-white/10 text-neutral-200' 
-                      : 'bg-slate-100 border-slate-200 text-slate-700'
+          {(viewingProject.tools && viewingProject.tools.length > 0) || viewingProject.externalUrl ? (
+            <div className="space-y-3">
+              {viewingProject.tools && viewingProject.tools.length > 0 && (
+                <div>
+                  <h4 className={`text-xs font-bold uppercase tracking-wider mb-2.5 ${
+                    isDark ? 'text-neutral-400' : 'text-slate-500'
                   }`}>
-                    {t}
-                  </span>
-                ))}
-              </div>
+                    Herramientas &amp; Técnicas
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {viewingProject.tools.map((t, idx) => (
+                      <span key={idx} className={`text-xs font-medium px-3.5 py-1 rounded-xl border ${
+                        isDark 
+                          ? 'bg-white/5 border-white/10 text-neutral-200' 
+                          : 'bg-slate-100 border-slate-200 text-slate-700'
+                      }`}>
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {viewingProject.externalUrl && (
+                <div>
+                  <h4 className={`text-xs font-bold uppercase tracking-wider mb-2.5 ${
+                    isDark ? 'text-neutral-400' : 'text-slate-500'
+                  }`}>
+                    Enlace Externo / Sitio Web
+                  </h4>
+                  <a
+                    href={viewingProject.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-all shadow-sm ${
+                      isDark
+                        ? 'bg-pink-500/15 hover:bg-pink-500/25 border-pink-500/30 text-pink-300'
+                        : 'bg-pink-50 hover:bg-pink-100 border-pink-200 text-pink-700'
+                    }`}
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Visitar Sitio Web o Enlace Externo</span>
+                  </a>
+                </div>
+              )}
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Footer Actions */}
