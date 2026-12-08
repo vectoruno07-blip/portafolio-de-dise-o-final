@@ -36,13 +36,20 @@ export const FloatingWhatsAppButton: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [customMessage, setCustomMessage] = useState('');
   const [selectedTemplateIndex, setSelectedTemplateIndex] = useState<number | null>(null);
-  const [isEditingAvatar, setIsEditingAvatar] = useState(false);
+  const [isEditingAvatar, setIsEditingAvatar] = useState(true);
   const [avatarUrlInput, setAvatarUrlInput] = useState('');
   const [isOptimizingAvatar, setIsOptimizingAvatar] = useState(false);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [avatarSavedFeedback, setAvatarSavedFeedback] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isEditMode) {
+      setIsEditingAvatar(true);
+    }
+  }, [isEditMode]);
 
   useEffect(() => {
     setAvatarLoadError(false);
@@ -73,9 +80,10 @@ export const FloatingWhatsAppButton: React.FC = () => {
         ...data.profile,
         avatarUrl: optimized.dataUrl
       });
-      setAvatarUrlInput(optimized.dataUrl);
+      setAvatarUrlInput('');
       setAvatarLoadError(false);
-      setIsEditingAvatar(false);
+      setAvatarSavedFeedback(true);
+      setTimeout(() => setAvatarSavedFeedback(false), 2500);
     } catch {
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -85,9 +93,10 @@ export const FloatingWhatsAppButton: React.FC = () => {
             ...data.profile,
             avatarUrl: result
           });
-          setAvatarUrlInput(result);
+          setAvatarUrlInput('');
           setAvatarLoadError(false);
-          setIsEditingAvatar(false);
+          setAvatarSavedFeedback(true);
+          setTimeout(() => setAvatarSavedFeedback(false), 2500);
         }
       };
       reader.readAsDataURL(file);
@@ -105,7 +114,8 @@ export const FloatingWhatsAppButton: React.FC = () => {
       avatarUrl: avatarUrlInput.trim()
     });
     setAvatarLoadError(false);
-    setIsEditingAvatar(false);
+    setAvatarSavedFeedback(true);
+    setTimeout(() => setAvatarSavedFeedback(false), 2500);
   };
 
   const handleRestoreDefaultAvatar = () => {
@@ -116,7 +126,8 @@ export const FloatingWhatsAppButton: React.FC = () => {
     });
     setAvatarUrlInput(defaultAvatar);
     setAvatarLoadError(false);
-    setIsEditingAvatar(false);
+    setAvatarSavedFeedback(true);
+    setTimeout(() => setAvatarSavedFeedback(false), 2500);
   };
 
   const predefinedTemplates = [
@@ -189,7 +200,7 @@ export const FloatingWhatsAppButton: React.FC = () => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.94 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className={`absolute bottom-14 sm:bottom-16 right-0 w-[calc(100vw-2rem)] sm:w-96 max-w-[380px] max-h-[calc(100dvh-8.5rem)] sm:max-h-[calc(100dvh-6.5rem)] rounded-3xl overflow-hidden shadow-2xl border flex flex-col backdrop-blur-xl ${
+            className={`absolute bottom-14 sm:bottom-16 right-0 w-[calc(100vw-2rem)] sm:w-96 max-w-[380px] max-h-[calc(100dvh-8.5rem)] sm:max-h-[min(650px,calc(100dvh-7rem))] rounded-3xl overflow-hidden shadow-2xl border flex flex-col backdrop-blur-xl ${
               isDark 
                 ? 'bg-[#10111a]/95 text-white border-white/15 shadow-black/60 ring-1 ring-white/10' 
                 : 'bg-white/98 text-slate-900 border-slate-200 shadow-slate-900/20 ring-1 ring-slate-900/5'
@@ -278,6 +289,11 @@ export const FloatingWhatsAppButton: React.FC = () => {
                     }`}>
                       <Camera className="w-3.5 h-3.5" />
                       <span>Personalizar Fotografía</span>
+                      {avatarSavedFeedback && (
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] normal-case font-semibold">
+                          ¡Actualizada!
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -286,7 +302,7 @@ export const FloatingWhatsAppButton: React.FC = () => {
                         isDark ? 'text-neutral-400 hover:bg-white/10' : 'text-slate-500 hover:bg-slate-200'
                       }`}
                     >
-                      Listo
+                      Ocultar
                     </button>
                   </div>
 
