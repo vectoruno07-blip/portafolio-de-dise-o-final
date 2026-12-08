@@ -252,12 +252,18 @@ Email: ${data.profile.email} | WhatsApp: ${data.profile.phone}`;
               : 'bg-pink-50/80 border-pink-200 shadow-xs'
           }`}>
             <div className="flex items-center gap-2.5 mb-2.5">
-              <div className="w-8 h-8 rounded-full overflow-hidden border border-pink-500/40 shrink-0">
-                <img 
-                  src={data.profile.avatarUrl} 
-                  alt={data.profile.name} 
-                  className="w-full h-full object-cover" 
-                />
+              <div className="w-8 h-8 rounded-full overflow-hidden border border-pink-500/40 shrink-0 flex items-center justify-center bg-pink-500/10">
+                {data.profile.avatarUrl ? (
+                  <img 
+                    src={data.profile.avatarUrl} 
+                    alt={data.profile.name} 
+                    className="w-full h-full object-cover" 
+                  />
+                ) : (
+                  <span className="text-xs font-bold text-pink-500">
+                    {(data.profile.name || 'D').charAt(0).toUpperCase()}
+                  </span>
+                )}
               </div>
               <div>
                 <h4 className={`text-xs font-bold ${isDark ? 'text-pink-300' : 'text-pink-700'}`}>

@@ -34,8 +34,12 @@ import {
   Globe,
   KeyRound,
   ShieldCheck,
-  Lock
+  Lock,
+  Camera,
+  RotateCcw
 } from 'lucide-react';
+import { optimizeImage } from '../utils/imageOptimizer';
+import { INITIAL_PORTFOLIO_DATA } from '../data/initialPortfolioData';
 
 export const EditProfileModal: React.FC = () => {
   const { 
@@ -68,6 +72,7 @@ export const EditProfileModal: React.FC = () => {
     if (isProfileModalOpen) {
       setFormData({ 
         ...data.profile,
+        avatarUrl: data.profile.avatarUrl || '',
         customLogoUrl: data.profile.customLogoUrl || '',
         experienceValue: data.profile.experienceValue || '20+ Años',
         experienceLabel: data.profile.experienceLabel || 'Trayectoria Profesional',
@@ -303,6 +308,28 @@ export const EditProfileModal: React.FC = () => {
     }
   };
 
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const optimized = await optimizeImage(file, {
+        maxWidth: 400,
+        maxHeight: 400,
+        quality: 0.88
+      });
+      setFormData(prev => ({ ...prev, avatarUrl: optimized.dataUrl }));
+    } catch {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const result = event.target?.result as string;
+        if (result) {
+          setFormData(prev => ({ ...prev, avatarUrl: result }));
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -425,6 +452,68 @@ export const EditProfileModal: React.FC = () => {
                 />
                 <p className={`text-[10px] mt-1 ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
                   Puedes cambiar el texto predeterminado por "Portafolio", "Galería de Trabajos" o el que prefieras.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 0B: Fotografía de Perfil / Contacto WhatsApp */}
+          <div className={`p-4 rounded-2xl border ${isDark ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'}`}>
+            <h3 className={`text-xs font-bold uppercase tracking-wider mb-3 flex items-center gap-2 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
+              <Camera className="w-4 h-4" />
+              <span>Fotografía de Perfil (Ventana de WhatsApp &amp; Contacto)</span>
+            </h3>
+            <div className="flex flex-col sm:flex-row items-center gap-4">
+              <div className={`w-20 h-20 rounded-2xl border-2 flex items-center justify-center overflow-hidden shrink-0 ${
+                isDark ? 'bg-[#090a0f] border-emerald-500/40' : 'bg-white border-emerald-300 shadow-xs'
+              }`}>
+                {formData.avatarUrl ? (
+                  <img src={formData.avatarUrl} alt="Avatar preview" className="w-full h-full object-cover" />
+                ) : (
+                  <User className={`w-8 h-8 ${isDark ? 'text-neutral-500' : 'text-slate-400'}`} />
+                )}
+              </div>
+              <div className="flex-1 space-y-2 w-full">
+                <div className="flex flex-wrap gap-2">
+                  <label className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                    isDark ? 'bg-emerald-600/20 border-emerald-500/30 text-emerald-300 hover:bg-emerald-600/30' : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                  }`}>
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Subir Fotografía Personal</span>
+                    <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, avatarUrl: INITIAL_PORTFOLIO_DATA.profile.avatarUrl || '' })}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      isDark ? 'bg-white/5 hover:bg-white/10 text-neutral-300 border-white/10' : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restaurar Predeterminada</span>
+                  </button>
+                  {formData.avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, avatarUrl: '' })}
+                      className="flex items-center gap-1 px-3 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl text-xs font-semibold border border-red-500/30 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Quitar</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  placeholder="O pega URL directa de tu fotografía (https://...)"
+                  value={formData.avatarUrl || ''}
+                  onChange={(e) => setFormData({ ...formData, avatarUrl: e.target.value })}
+                  className={`w-full px-3 py-1.5 text-xs border rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none ${
+                    isDark ? 'bg-[#090a0f] border-white/10 text-white' : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                />
+                <p className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
+                  Esta fotografía aparece en la cabecera de tu ventana de contacto por WhatsApp y en las cartas de respuesta automática.
                 </p>
               </div>
             </div>
