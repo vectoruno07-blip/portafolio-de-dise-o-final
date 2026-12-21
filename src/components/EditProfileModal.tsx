@@ -67,6 +67,7 @@ export const EditProfileModal: React.FC = () => {
   const [newSocialName, setNewSocialName] = useState('');
   const [newSocialUrl, setNewSocialUrl] = useState('');
   const [newSocialIcon, setNewSocialIcon] = useState('instagram');
+  const [importStatus, setImportStatus] = useState<{ type: 'loading' | 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (isProfileModalOpen) {
@@ -332,22 +333,33 @@ export const EditProfileModal: React.FC = () => {
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const content = event.target?.result as string;
-        if (content) {
-          const ok = importJSON(content);
-          if (ok) {
-            alert('¡Portafolio importado correctamente!');
-            setIsProfileModalOpen(false);
-          } else {
-            alert('El archivo JSON no tiene un formato válido.');
-          }
+    if (!file) return;
+    setImportStatus({ type: 'loading', message: 'Importando y sincronizando tus proyectos con Firebase...' });
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      const content = event.target?.result as string;
+      if (content) {
+        const result = await importJSON(content);
+        if (result.ok && result.syncedToCloud) {
+          setImportStatus({
+            type: 'success',
+            message: `¡Listo! Se importaron y sincronizaron ${result.projectCount ?? 0} proyectos en Firebase.`,
+          });
+        } else if (result.ok && !result.syncedToCloud) {
+          setImportStatus({
+            type: 'error',
+            message: `Cargado localmente, pero falló la sincronización con Firebase: ${result.error || 'error desconocido'}`,
+          });
+        } else {
+          setImportStatus({
+            type: 'error',
+            message: result.error || 'El archivo JSON no tiene un formato válido.',
+          });
         }
-      };
-      reader.readAsText(file);
-    }
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   return (
@@ -1403,15 +1415,36 @@ export const EditProfileModal: React.FC = () => {
                 isDark ? 'bg-white/5 hover:bg-white/10 text-neutral-200 border-white/10' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
               }`}>
                 <Upload className="w-3.5 h-3.5" />
-                <span>Importar JSON</span>
+                <span>{importStatus?.type === 'loading' ? 'Sincronizando...' : 'Importar JSON'}</span>
                 <input
                   type="file"
                   accept=".json"
                   onChange={handleImportFile}
+                  disabled={importStatus?.type === 'loading'}
                   className="hidden"
                 />
               </label>
             </div>
+
+            {importStatus && (
+              <div
+                className={`mb-4 p-3 rounded-xl border text-xs font-semibold ${
+                  importStatus.type === 'success'
+                    ? isDark
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : importStatus.type === 'error'
+                      ? isDark
+                        ? 'bg-red-500/15 border-red-500/40 text-red-300'
+                        : 'bg-red-50 border-red-300 text-red-800'
+                      : isDark
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                        : 'bg-amber-50 border-amber-300 text-amber-800'
+                }`}
+              >
+                {importStatus.message}
+              </div>
+            )}
 
             {/* Danger Zone: Reset to Blank */}
             <div className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${

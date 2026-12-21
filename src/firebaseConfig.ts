@@ -21,7 +21,15 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 
-const customDbId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID, defaultFirebaseConfig.firestoreDatabaseId);
+const rawCustomDbId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID, defaultFirebaseConfig.firestoreDatabaseId);
+// Ignore accidentally supplied Google Analytics measurement IDs (e.g. G-RZZQJ7WFTN) in VITE_FIREBASE_DATABASE_ID
+const isMeasurementId = /^G-[A-Z0-9]+$/i.test(rawCustomDbId) || rawCustomDbId === defaultFirebaseConfig.measurementId;
+if (isMeasurementId && import.meta.env.VITE_FIREBASE_DATABASE_ID) {
+  console.warn(`Ignorando VITE_FIREBASE_DATABASE_ID inválido ("${rawCustomDbId}"): parece ser un Measurement ID de Analytics, no un ID de base de datos Firestore. Usando "${defaultFirebaseConfig.firestoreDatabaseId || '(default)'}".`);
+}
+const customDbId = isMeasurementId
+  ? (defaultFirebaseConfig.firestoreDatabaseId || '(default)')
+  : rawCustomDbId;
 
 // Initialize Firestore with specific database ID if provided, or default instance
 export const db = (customDbId && customDbId !== '(default)')

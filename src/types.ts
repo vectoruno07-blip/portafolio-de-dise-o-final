@@ -118,4 +118,6 @@ export interface PortfolioData {
   buttonColor?: string;
   themeMode?: 'dark' | 'light';
   language?: Language;
+  storageMode?: 'split_v1';
+  projectDocIds?: string[];
 }

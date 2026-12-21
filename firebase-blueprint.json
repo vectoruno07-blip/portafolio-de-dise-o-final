@@ -110,7 +110,7 @@
   "firestore": {
     "/portfolio_data/{docId}": {
       "schema": "PortfolioData",
-      "description": "Collection storing the single global editable portfolio document"
+      "description": "Stores the global portfolio metadata document ('main') and individual project documents ('proj_<id>') to stay safely under Firestore's 1MB per-document limit."
     },
     "/quote_requests/{quoteId}": {
       "schema": "QuoteRequest",

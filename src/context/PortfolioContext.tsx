@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { PortfolioData, ProjectItem, CategoryInfo, ProfileInfo, ClientSelection, Language, QuoteRequest } from '../types';
 import { INITIAL_PORTFOLIO_DATA, INITIAL_BLANK_PORTFOLIO_DATA } from '../data/initialPortfolioData';
 import { translations } from '../translations';
+import { optimizeImage } from '../utils/imageOptimizer';
 import { 
   db, 
   handleFirestoreError, 
@@ -15,8 +16,90 @@ import {
   updateDoc, 
   deleteDoc, 
   collection, 
-  onSnapshot 
+  onSnapshot,
+  query,
+  limit
 } from 'firebase/firestore';
+
+export interface ImportPortfolioResult {
+  ok: boolean;
+  syncedToCloud: boolean;
+  projectCount?: number;
+  error?: string;
+}
+
+const MAX_SAFE_FIRESTORE_BYTES = 880 * 1024;
+const PROJECT_DOC_PREFIX = 'proj_';
+
+const toSafeProjectDocId = (projectId: string, fallbackIndex: number): string => {
+  const cleaned = (projectId || `item_${fallbackIndex}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 110);
+  return `${PROJECT_DOC_PREFIX}${cleaned || `item_${fallbackIndex}`}`;
+};
+
+const getPayloadBytes = (value: unknown): number => {
+  return new Blob([JSON.stringify(value)]).size;
+};
+
+const compressBase64IfNeeded = async (src: string, maxDim: number, quality: number): Promise<string> => {
+  if (!src || !src.startsWith('data:image/') || src.startsWith('data:image/svg')) {
+    return src;
+  }
+  try {
+    const result = await optimizeImage(src, { maxWidth: maxDim, maxHeight: maxDim, quality });
+    return result.dataUrl.length < src.length ? result.dataUrl : src;
+  } catch {
+    return src;
+  }
+};
+
+const compressOversizedProject = async (project: ProjectItem): Promise<ProjectItem> => {
+  if (getPayloadBytes(project) <= MAX_SAFE_FIRESTORE_BYTES) {
+    return project;
+  }
+  const passes = [
+    { maxDim: 1100, quality: 0.78 },
+    { maxDim: 850, quality: 0.68 },
+    { maxDim: 680, quality: 0.58 },
+  ];
+  let current: ProjectItem = { ...project };
+  for (const pass of passes) {
+    if (getPayloadBytes(current) <= MAX_SAFE_FIRESTORE_BYTES) break;
+    const nextImageUrl = current.imageUrl
+      ? await compressBase64IfNeeded(current.imageUrl, pass.maxDim, pass.quality)
+      : current.imageUrl;
+    const nextImages = Array.isArray(current.images)
+      ? await Promise.all(current.images.map(img => compressBase64IfNeeded(img, pass.maxDim, pass.quality)))
+      : current.images;
+    current = {
+      ...current,
+      imageUrl: nextImageUrl,
+      ...(nextImages ? { images: nextImages } : {}),
+    };
+  }
+  return current;
+};
+
+const compressOversizedProfile = async (profile: ProfileInfo): Promise<ProfileInfo> => {
+  if (getPayloadBytes(profile) <= MAX_SAFE_FIRESTORE_BYTES) {
+    return profile;
+  }
+  const next: ProfileInfo = { ...profile };
+  if (next.avatarUrl) next.avatarUrl = await compressBase64IfNeeded(next.avatarUrl, 480, 0.78);
+  if (next.customLogoUrl) next.customLogoUrl = await compressBase64IfNeeded(next.customLogoUrl, 600, 0.8);
+  if (next.coverCustomLogoUrl) next.coverCustomLogoUrl = await compressBase64IfNeeded(next.coverCustomLogoUrl, 600, 0.8);
+  return next;
+};
+
+const sanitizeForFirestore = <T,>(value: T): T => {
+  return JSON.parse(JSON.stringify(value));
+};
+
+const stripInternalProjectFields = (raw: Record<string, unknown>): ProjectItem => {
+  const { _order, _projectDocId, ...rest } = raw;
+  return rest as unknown as ProjectItem;
+};
 
 const LOCAL_STORAGE_CLIENT_KEY = 'vhg_client_selection_v1';
 const LOCAL_STORAGE_LANG_KEY = 'vhg_portfolio_lang_v1';
@@ -80,7 +163,7 @@ interface PortfolioContextType {
   getButtonClass: () => string;
   getButtonStyle: () => React.CSSProperties | undefined;
   exportJSON: () => void;
-  importJSON: (jsonString: string) => boolean;
+  importJSON: (jsonString: string) => Promise<ImportPortfolioResult>;
 
   // Active item for viewing / editing
   viewingProject: ProjectItem | null;
@@ -212,6 +295,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const dataRef = useRef<PortfolioData>(data);
   const lastLocalEditTimeRef = useRef<number>(0);
   const hasLoadedFromServerRef = useRef<boolean>(false);
+  const syncedProjectHashesRef = useRef<Map<string, string>>(new Map());
+  const syncedProjectDocIdsRef = useRef<Set<string>>(new Set());
+  const syncedMainHashRef = useRef<string>('');
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
@@ -272,39 +358,102 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => {
     testConnection();
 
-    // 1. Listen for Portfolio Data changes
+    // 1. Listen for Portfolio Data changes (supports split_v1 per-project docs + legacy single-doc main.projects)
+    const portfolioCollQuery = query(collection(db, 'portfolio_data'), limit(250));
     const portfolioDocRef = doc(db, 'portfolio_data', 'main');
     let isBootstrapping = false;
-    const unsubPortfolio = onSnapshot(portfolioDocRef, { includeMetadataChanges: true }, (docSnap) => {
-      const { fromCache, hasPendingWrites } = docSnap.metadata;
-      if (docSnap.exists()) {
+    const unsubPortfolio = onSnapshot(portfolioCollQuery, { includeMetadataChanges: true }, (snapshot) => {
+      const { fromCache, hasPendingWrites } = snapshot.metadata;
+      const mainSnap = snapshot.docs.find(d => d.id === 'main');
+
+      if (mainSnap && mainSnap.exists()) {
         // Ignore stale echoes while the local client has pending writes or just saved within 3 seconds
         if (hasPendingWrites || (Date.now() - lastLocalEditTimeRef.current < 3000)) {
           return;
         }
-        const remoteData = docSnap.data() as PortfolioData;
-        if (remoteData && Array.isArray(remoteData.projects)) {
-          const resolved = normalizeRemotePortfolioData(remoteData);
-          setData(resolved);
-          dataRef.current = resolved;
-          try {
-            localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(resolved));
-          } catch (e) {}
-          hasLoadedFromServerRef.current = true;
-          setIsFirestoreConnected(true);
+        const remoteMain = mainSnap.data() as PortfolioData & {
+          storageMode?: 'split_v1';
+          projectDocIds?: string[];
+        };
+
+        let remoteProjects: ProjectItem[] = [];
+        const nextHashes = new Map<string, string>();
+        const nextDocIds = new Set<string>();
+
+        if (remoteMain.storageMode === 'split_v1') {
+          const projectDocsById = new Map<string, { item: ProjectItem; order: number }>();
+          snapshot.docs.forEach((docSnap) => {
+            if (!docSnap.id.startsWith(PROJECT_DOC_PREFIX)) return;
+            const raw = docSnap.data() as Record<string, unknown>;
+            const order = typeof raw._order === 'number' ? raw._order : Number.MAX_SAFE_INTEGER;
+            const cleanItem = stripInternalProjectFields(raw);
+            projectDocsById.set(docSnap.id, { item: cleanItem, order });
+            nextDocIds.add(docSnap.id);
+            nextHashes.set(docSnap.id, JSON.stringify({ ...cleanItem, _order: order }));
+          });
+
+          if (Array.isArray(remoteMain.projectDocIds) && remoteMain.projectDocIds.length > 0) {
+            const seen = new Set<string>();
+            remoteMain.projectDocIds.forEach((docId) => {
+              const entry = projectDocsById.get(docId);
+              if (entry) {
+                remoteProjects.push(entry.item);
+                seen.add(docId);
+              }
+            });
+            // Include any extra project doc not listed in projectDocIds
+            const extras = Array.from(projectDocsById.entries())
+              .filter(([id]) => !seen.has(id))
+              .sort((a, b) => a[1].order - b[1].order);
+            extras.forEach(([, entry]) => remoteProjects.push(entry.item));
+          } else {
+            remoteProjects = Array.from(projectDocsById.values())
+              .sort((a, b) => a.order - b.order)
+              .map(entry => entry.item);
+          }
+
+          syncedProjectHashesRef.current = nextHashes;
+          syncedProjectDocIdsRef.current = nextDocIds;
+        } else {
+          // Legacy single-document mode (all projects stored inside main.projects)
+          remoteProjects = Array.isArray(remoteMain.projects) ? remoteMain.projects : [];
+          syncedProjectHashesRef.current = new Map();
+          syncedProjectDocIdsRef.current = new Set();
         }
+
+        const resolved = normalizeRemotePortfolioData({
+          ...remoteMain,
+          projects: remoteProjects,
+        });
+
+        syncedMainHashRef.current = JSON.stringify({
+          profile: resolved.profile,
+          categories: resolved.categories,
+          themeColor: resolved.themeColor,
+          buttonColor: resolved.buttonColor,
+          themeMode: resolved.themeMode,
+          ...(resolved.language ? { language: resolved.language } : {}),
+          projectDocIds: remoteMain.storageMode === 'split_v1' ? (remoteMain.projectDocIds || []) : [],
+        });
+
+        setData(resolved);
+        dataRef.current = resolved;
+        try {
+          localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(resolved));
+        } catch (e) {}
+        hasLoadedFromServerRef.current = true;
+        setIsFirestoreConnected(true);
       } else {
         // Never overwrite or seed from an empty offline/local cache snapshot
         if (fromCache || isBootstrapping) {
           return;
         }
         isBootstrapping = true;
-        // Double-check directly against the server before ever writing initial demo data
         getDocFromServer(portfolioDocRef)
           .then((serverSnap) => {
             if (serverSnap.exists()) {
               const serverData = serverSnap.data() as PortfolioData;
-              if (serverData && Array.isArray(serverData.projects)) {
+              if (serverData && Array.isArray(serverData.projects) && serverData.storageMode !== 'split_v1') {
                 const resolved = normalizeRemotePortfolioData(serverData);
                 setData(resolved);
                 dataRef.current = resolved;
@@ -329,22 +478,20 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           });
       }
     }, (error) => {
-      handleFirestoreError(error, OperationType.GET, 'portfolio_data/main');
+      handleFirestoreError(error, OperationType.GET, 'portfolio_data');
     });
 
     // 2. Listen for Quote Requests changes
-    const quotesCollRef = collection(db, 'quote_requests');
+    const quotesCollRef = query(collection(db, 'quote_requests'), limit(100));
     const unsubQuotes = onSnapshot(quotesCollRef, (snapshot) => {
       if (!snapshot.empty) {
         const fetchedQuotes: QuoteRequest[] = [];
         snapshot.forEach((docSnap) => {
           fetchedQuotes.push(docSnap.data() as QuoteRequest);
         });
-        // Sort descending by timestamp or id
         fetchedQuotes.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         setQuoteRequests(fetchedQuotes);
       } else if (!snapshot.metadata.fromCache) {
-        // Seed default demo quotes only when confirmed empty on server
         INITIAL_QUOTE_REQUESTS.forEach((demoQuote) => {
           setDoc(doc(db, 'quote_requests', demoQuote.id), demoQuote).catch((err) => {
             handleFirestoreError(err, OperationType.CREATE, `quote_requests/${demoQuote.id}`);
@@ -363,16 +510,96 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const [isPersistenceLoading, setIsPersistenceLoading] = useState<boolean>(false);
 
-  // Helper to persist data updates to Firestore and local storage with error handling
-  const persistPortfolioData = useCallback(async (newData: PortfolioData): Promise<void> => {
+  // Persist data using split_v1 layout: main metadata doc + one doc per project (portfolio_data/proj_*)
+  // Prevents Firestore's 1MB per-document limit from blocking saves when projects contain embedded images.
+  const persistPortfolioData = useCallback(async (newData: PortfolioData, forceAll: boolean = false): Promise<void> => {
+    const cleanInput = sanitizeForFirestore(newData);
+    const optimizedProfile = await compressOversizedProfile(cleanInput.profile);
+
+    const projectDocIds: string[] = [];
+    const seenDocIds = new Set<string>();
+    const writeTasks: Promise<unknown>[] = [];
+    const nextHashes = new Map<string, string>();
+    const nextDocIds = new Set<string>();
+
+    for (let i = 0; i < cleanInput.projects.length; i++) {
+      const rawProj = cleanInput.projects[i];
+      let docId = toSafeProjectDocId(rawProj.id, i);
+      if (seenDocIds.has(docId)) {
+        docId = toSafeProjectDocId(`${rawProj.id}_${i}`, i);
+      }
+      seenDocIds.add(docId);
+      projectDocIds.push(docId);
+      nextDocIds.add(docId);
+
+      const projOptimized = await compressOversizedProject(rawProj);
+      const docPayload = sanitizeForFirestore({ ...projOptimized, _order: i });
+      const projHash = JSON.stringify(docPayload);
+      nextHashes.set(docId, projHash);
+
+      if (forceAll || syncedProjectHashesRef.current.get(docId) !== projHash) {
+        if (getPayloadBytes(docPayload) > 1000 * 1024) {
+          throw new Error(`El proyecto "${projOptimized.title}" supera el límite de 1 MB de Firestore incluso tras optimizar sus imágenes.`);
+        }
+        writeTasks.push(setDoc(doc(db, 'portfolio_data', docId), docPayload));
+      }
+    }
+
+    // Remove project docs that were deleted
+    syncedProjectDocIdsRef.current.forEach((existingDocId) => {
+      if (!nextDocIds.has(existingDocId)) {
+        writeTasks.push(deleteDoc(doc(db, 'portfolio_data', existingDocId)));
+      }
+    });
+
+    const mainDocPayload = sanitizeForFirestore({
+      profile: optimizedProfile,
+      categories: cleanInput.categories,
+      themeColor: cleanInput.themeColor,
+      buttonColor: cleanInput.buttonColor,
+      themeMode: cleanInput.themeMode,
+      ...(cleanInput.language ? { language: cleanInput.language } : {}),
+      storageMode: 'split_v1' as const,
+      projectDocIds,
+      projects: [],
+    });
+
+    if (getPayloadBytes(mainDocPayload) > 1000 * 1024) {
+      throw new Error('Los datos del perfil/logotipos superan el límite de 1 MB de Firestore. Reduce el tamaño de tus imágenes de perfil.');
+    }
+
+    const mainHash = JSON.stringify({
+      profile: mainDocPayload.profile,
+      categories: mainDocPayload.categories,
+      themeColor: mainDocPayload.themeColor,
+      buttonColor: mainDocPayload.buttonColor,
+      themeMode: mainDocPayload.themeMode,
+      ...(mainDocPayload.language ? { language: mainDocPayload.language } : {}),
+      projectDocIds,
+    });
+
     try {
-      localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(newData));
+      localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify({
+        ...cleanInput,
+        profile: optimizedProfile,
+      }));
     } catch (e) {
       console.warn('Error persisting portfolio cache:', e);
     }
-    const portfolioDocRef = doc(db, 'portfolio_data', 'main');
+
     try {
-      await setDoc(portfolioDocRef, newData);
+      // Wait for all project docs first so main never references missing docs
+      if (writeTasks.length > 0) {
+        await Promise.all(writeTasks);
+      }
+      if (forceAll || syncedMainHashRef.current !== mainHash) {
+        await setDoc(doc(db, 'portfolio_data', 'main'), mainDocPayload);
+      }
+      syncedProjectHashesRef.current = nextHashes;
+      syncedProjectDocIdsRef.current = nextDocIds;
+      syncedMainHashRef.current = mainHash;
+      hasLoadedFromServerRef.current = true;
+      setIsFirestoreConnected(true);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, 'portfolio_data/main');
       throw err;
@@ -871,18 +1098,41 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     downloadAnchor.remove();
   };
 
-  const importJSON = (jsonString: string): boolean => {
+  const importJSON = async (jsonString: string): Promise<ImportPortfolioResult> => {
+    let parsed: PortfolioData;
     try {
-      const parsed = JSON.parse(jsonString);
-      if (parsed.profile && parsed.projects && parsed.categories) {
-        setData(parsed);
-        persistPortfolioData(parsed);
-        return true;
-      }
-    } catch (e) {
-      console.error('Failed to import json', e);
+      parsed = JSON.parse(jsonString);
+    } catch {
+      return { ok: false, syncedToCloud: false, error: 'El archivo JSON no tiene un formato válido.' };
     }
-    return false;
+
+    if (!parsed || !parsed.profile || !Array.isArray(parsed.projects) || !Array.isArray(parsed.categories)) {
+      return { ok: false, syncedToCloud: false, error: 'El JSON no contiene perfil, proyectos o categorías válidos.' };
+    }
+
+    const normalized = normalizeRemotePortfolioData(parsed);
+    lastLocalEditTimeRef.current = Date.now();
+    dataRef.current = normalized;
+    setData(normalized);
+    setIsPersistenceLoading(true);
+
+    try {
+      await persistPortfolioData(normalized, true);
+      return {
+        ok: true,
+        syncedToCloud: true,
+        projectCount: normalized.projects.length,
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        syncedToCloud: false,
+        projectCount: normalized.projects.length,
+        error: err instanceof Error ? err.message : 'No se pudo sincronizar con Firebase.',
+      };
+    } finally {
+      setIsPersistenceLoading(false);
+    }
   };
 
   return (
