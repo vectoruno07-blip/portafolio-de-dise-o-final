@@ -505,25 +505,27 @@ export const FloatingWhatsAppButton: React.FC = () => {
           }
           setIsOpen(!isOpen);
         }}
-        whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.94 }}
-        className="group relative flex items-center gap-2 py-2.5 px-3.5 sm:py-3 sm:px-4.5 bg-gradient-to-tr from-[#1ebe5d] via-[#25D366] to-[#34e77b] text-white rounded-full shadow-xl shadow-emerald-500/30 hover:shadow-2xl hover:shadow-emerald-500/45 transition-all duration-300 border border-emerald-300/40 cursor-pointer"
-        aria-label="Contactar por WhatsApp"
+        className="group relative flex items-center justify-center h-11 sm:h-12 px-3 hover:px-4 focus-visible:px-4 bg-gradient-to-tr from-[#1ebe5d] via-[#25D366] to-[#34e77b] text-white rounded-full shadow-xl shadow-emerald-500/30 hover:shadow-2xl hover:shadow-emerald-500/45 transition-all duration-300 ease-out border border-emerald-300/40 cursor-pointer"
+        aria-label={isOpen ? 'Cerrar WhatsApp' : 'Contactar por WhatsApp'}
+        title={isOpen ? 'Cerrar' : 'Contactar por WhatsApp'}
       >
         {/* Animated pulse ring */}
-        <span className="absolute -inset-0.5 rounded-full bg-[#25D366] opacity-30 group-hover:opacity-60 animate-ping pointer-events-none" />
+        {!isOpen && (
+          <span className="absolute -inset-0.5 rounded-full bg-[#25D366] opacity-25 group-hover:opacity-50 animate-ping pointer-events-none" />
+        )}
         
         {/* Icon */}
-        <div className="relative z-10 flex items-center justify-center">
+        <div className="relative z-10 flex items-center justify-center shrink-0">
           {isOpen ? (
-            <X className="w-4 h-4 sm:w-5 sm:h-5 transition-transform group-hover:rotate-90 duration-200" />
+            <X className="w-5 h-5 sm:w-6 sm:h-6 transition-transform group-hover:rotate-90 duration-200" />
           ) : (
-            <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5 fill-white/20" />
+            <MessageCircle className="w-5 h-5 sm:w-6 sm:h-6 fill-white/20" />
           )}
         </div>
 
-        {/* Text Label */}
-        <span className="relative z-10 text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap drop-shadow-xs">
+        {/* Text Label (hidden at rest, revealed on hover/focus) */}
+        <span className="relative z-10 overflow-hidden whitespace-nowrap text-xs sm:text-sm font-bold tracking-tight drop-shadow-xs max-w-0 opacity-0 ml-0 group-hover:max-w-[200px] group-hover:opacity-100 group-hover:ml-2 group-focus-visible:max-w-[200px] group-focus-visible:opacity-100 group-focus-visible:ml-2 transition-all duration-300 ease-out">
           {isOpen ? 'Cerrar' : (
             <>
               <span className="inline sm:hidden">WhatsApp</span>
@@ -532,9 +534,9 @@ export const FloatingWhatsAppButton: React.FC = () => {
           )}
         </span>
 
-        {/* Selected Counter Pill if items picked */}
+        {/* Selected Counter Badge at corner so button stays compact at rest */}
         {selectedCount > 0 && !isOpen && (
-          <span className="relative z-10 ml-0.5 px-1.5 py-0.5 bg-white text-emerald-800 text-[10px] font-black rounded-full shadow-xs">
+          <span className="absolute -top-1 -right-1 z-20 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-white text-emerald-800 text-[10px] font-black rounded-full shadow-md border border-emerald-200">
             {selectedCount}
           </span>
         )}
