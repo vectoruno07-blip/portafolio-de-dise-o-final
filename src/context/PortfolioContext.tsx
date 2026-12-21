@@ -11,7 +11,7 @@ import {
 import { 
   doc, 
   setDoc, 
-  getDoc, 
+  getDocFromServer, 
   updateDoc, 
   deleteDoc, 
   collection, 
@@ -170,27 +170,27 @@ const INITIAL_QUOTE_REQUESTS: QuoteRequest[] = [
   }
 ];
 
-const mergePortfolioData = (local: PortfolioData, remote: PortfolioData): PortfolioData => {
-  if (JSON.stringify(local) === JSON.stringify(remote)) {
-    return remote;
-  }
-
-  const mergedProfile: ProfileInfo = {
-    ...remote.profile,
-    ...local.profile,
-  };
-
-  const mergedCategories = local.categories !== undefined ? local.categories : remote.categories;
+// Firestore is the authoritative source of truth.
+// INITIAL_PORTFOLIO_DATA is only used as fallback defaults for fields missing in the remote document.
+const normalizeRemotePortfolioData = (remote: Partial<PortfolioData>): PortfolioData => {
+  const remoteProfile = remote.profile || ({} as ProfileInfo);
 
   return {
+    ...INITIAL_PORTFOLIO_DATA,
     ...remote,
-    ...local,
-    projects: local.projects, // Local projects list is authoritative for deletions and additions
-    profile: mergedProfile,
-    categories: mergedCategories,
-    themeColor: local.themeColor || remote.themeColor,
-    buttonColor: local.buttonColor || remote.buttonColor,
-    themeMode: local.themeMode || remote.themeMode,
+    profile: {
+      ...INITIAL_PORTFOLIO_DATA.profile,
+      ...remoteProfile,
+    },
+    categories: Array.isArray(remote.categories)
+      ? remote.categories
+      : INITIAL_PORTFOLIO_DATA.categories,
+    projects: Array.isArray(remote.projects)
+      ? remote.projects
+      : INITIAL_PORTFOLIO_DATA.projects,
+    themeColor: remote.themeColor || INITIAL_PORTFOLIO_DATA.themeColor,
+    buttonColor: remote.buttonColor || INITIAL_PORTFOLIO_DATA.buttonColor,
+    themeMode: remote.themeMode || INITIAL_PORTFOLIO_DATA.themeMode,
   };
 };
 
@@ -211,6 +211,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isFirestoreConnected, setIsFirestoreConnected] = useState<boolean>(false);
   const dataRef = useRef<PortfolioData>(data);
   const lastLocalEditTimeRef = useRef<number>(0);
+  const hasLoadedFromServerRef = useRef<boolean>(false);
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
@@ -273,30 +274,58 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     // 1. Listen for Portfolio Data changes
     const portfolioDocRef = doc(db, 'portfolio_data', 'main');
+    let isBootstrapping = false;
     const unsubPortfolio = onSnapshot(portfolioDocRef, { includeMetadataChanges: true }, (docSnap) => {
+      const { fromCache, hasPendingWrites } = docSnap.metadata;
       if (docSnap.exists()) {
-        // If local client has pending writes or just made an update within 3 seconds, do not overwrite optimistic local state
-        if (docSnap.metadata.hasPendingWrites || (Date.now() - lastLocalEditTimeRef.current < 3000)) {
+        // Ignore stale echoes while the local client has pending writes or just saved within 3 seconds
+        if (hasPendingWrites || (Date.now() - lastLocalEditTimeRef.current < 3000)) {
           return;
         }
         const remoteData = docSnap.data() as PortfolioData;
         if (remoteData && Array.isArray(remoteData.projects)) {
-          const merged = mergePortfolioData(dataRef.current, remoteData);
-          setData(merged);
-          dataRef.current = merged;
+          const resolved = normalizeRemotePortfolioData(remoteData);
+          setData(resolved);
+          dataRef.current = resolved;
           try {
-            localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(merged));
+            localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(resolved));
           } catch (e) {}
+          hasLoadedFromServerRef.current = true;
           setIsFirestoreConnected(true);
         }
       } else {
-        // Bootstrap initial portfolio data document in Firestore
-        setDoc(portfolioDocRef, INITIAL_PORTFOLIO_DATA)
-          .then(() => {
-            setIsFirestoreConnected(true);
+        // Never overwrite or seed from an empty offline/local cache snapshot
+        if (fromCache || isBootstrapping) {
+          return;
+        }
+        isBootstrapping = true;
+        // Double-check directly against the server before ever writing initial demo data
+        getDocFromServer(portfolioDocRef)
+          .then((serverSnap) => {
+            if (serverSnap.exists()) {
+              const serverData = serverSnap.data() as PortfolioData;
+              if (serverData && Array.isArray(serverData.projects)) {
+                const resolved = normalizeRemotePortfolioData(serverData);
+                setData(resolved);
+                dataRef.current = resolved;
+                try {
+                  localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(resolved));
+                } catch (e) {}
+                hasLoadedFromServerRef.current = true;
+                setIsFirestoreConnected(true);
+              }
+              return;
+            }
+            return setDoc(portfolioDocRef, INITIAL_PORTFOLIO_DATA).then(() => {
+              hasLoadedFromServerRef.current = true;
+              setIsFirestoreConnected(true);
+            });
           })
           .catch((err) => {
             handleFirestoreError(err, OperationType.CREATE, 'portfolio_data/main');
+          })
+          .finally(() => {
+            isBootstrapping = false;
           });
       }
     }, (error) => {
@@ -314,8 +343,8 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         // Sort descending by timestamp or id
         fetchedQuotes.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         setQuoteRequests(fetchedQuotes);
-      } else {
-        // Seed default demo quotes if none exist in collection
+      } else if (!snapshot.metadata.fromCache) {
+        // Seed default demo quotes only when confirmed empty on server
         INITIAL_QUOTE_REQUESTS.forEach((demoQuote) => {
           setDoc(doc(db, 'quote_requests', demoQuote.id), demoQuote).catch((err) => {
             handleFirestoreError(err, OperationType.CREATE, `quote_requests/${demoQuote.id}`);
@@ -480,13 +509,20 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
-    const updated = { ...data, language: lang };
+    lastLocalEditTimeRef.current = Date.now();
+    const updated = { ...dataRef.current, language: lang };
+    dataRef.current = updated;
     setData(updated);
-    persistPortfolioData(updated);
     try {
       localStorage.setItem(LOCAL_STORAGE_LANG_KEY, lang);
+      localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(updated));
     } catch (e) {
       console.error('Error saving language to localStorage', e);
+    }
+    if (hasLoadedFromServerRef.current) {
+      updateDoc(doc(db, 'portfolio_data', 'main'), { language: lang }).catch((err) => {
+        handleFirestoreError(err, OperationType.UPDATE, 'portfolio_data/main');
+      });
     }
   };
 
@@ -735,9 +771,20 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const themeMode = data.themeMode || 'dark';
 
   const setThemeMode = (mode: 'dark' | 'light') => {
-    const updated = { ...data, themeMode: mode };
+    lastLocalEditTimeRef.current = Date.now();
+    const updated = { ...dataRef.current, themeMode: mode };
+    dataRef.current = updated;
     setData(updated);
-    persistPortfolioData(updated);
+    try {
+      localStorage.setItem('vhg_portfolio_cached_data', JSON.stringify(updated));
+    } catch (e) {
+      console.warn('Error persisting portfolio cache:', e);
+    }
+    if (hasLoadedFromServerRef.current) {
+      updateDoc(doc(db, 'portfolio_data', 'main'), { themeMode: mode }).catch((err) => {
+        handleFirestoreError(err, OperationType.UPDATE, 'portfolio_data/main');
+      });
+    }
   };
 
   const toggleThemeMode = () => {
@@ -914,7 +961,8 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setLanguage,
         toggleLanguage,
         t,
-        isFirestoreConnected
+        isFirestoreConnected,
+        isPersistenceLoading
       }}
     >
       {children}

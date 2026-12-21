@@ -4,21 +4,27 @@ import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import defaultFirebaseConfig from '../firebase-applet-config.json';
 
 // Support Vercel / custom environment variables with fallback to internal configuration
+const cleanEnv = (value: string | undefined, fallback: string): string => {
+  if (!value) return fallback;
+  const trimmed = value.trim().replace(/^["']|["']$/g, '');
+  return trimmed || fallback;
+};
+
 const firebaseConfig = {
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
+  projectId: cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID, defaultFirebaseConfig.projectId),
+  appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID, defaultFirebaseConfig.appId),
+  apiKey: cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY, defaultFirebaseConfig.apiKey),
+  authDomain: cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN, defaultFirebaseConfig.authDomain),
+  storageBucket: cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET, defaultFirebaseConfig.storageBucket),
+  messagingSenderId: cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID, defaultFirebaseConfig.messagingSenderId),
 };
 
 const app = initializeApp(firebaseConfig);
 
-const customDbId = import.meta.env.VITE_FIREBASE_DATABASE_ID || defaultFirebaseConfig.firestoreDatabaseId;
+const customDbId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID, defaultFirebaseConfig.firestoreDatabaseId);
 
 // Initialize Firestore with specific database ID if provided, or default instance
-export const db = (customDbId && customDbId !== '(default)' && customDbId.trim() !== '')
+export const db = (customDbId && customDbId !== '(default)')
   ? getFirestore(app, customDbId)
   : getFirestore(app);
 
