@@ -15,6 +15,16 @@ import { AutoResponseModal } from './components/AutoResponseModal';
 import { QuoteManagerModal } from './components/QuoteManagerModal';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { Footer } from './components/Footer';
+import { getCategoryIconComponent } from './components/CategoryManagerModal';
+import {
+  GalleryToolbar,
+  GallerySortOption,
+  GalleryViewMode,
+  GALLERY_SORT_STORAGE_KEY,
+  GALLERY_VIEW_STORAGE_KEY,
+  parseProjectYear,
+  compareProjectNumber,
+} from './components/GalleryToolbar';
 import { 
   Search, 
   Sparkles, 
@@ -29,7 +39,8 @@ import {
   Eye,
   X,
   Edit2,
-  Check
+  Check,
+  ArrowUp
 } from 'lucide-react';
 
 const MainContent: React.FC = () => {
@@ -53,13 +64,53 @@ const MainContent: React.FC = () => {
     isFocusMode,
     setIsFocusMode,
     resetToDefaults,
+    language,
     t
   } = usePortfolio();
 
   const [isEditingSectionTitle, setIsEditingSectionTitle] = useState(false);
   const [sectionTitleDraft, setSectionTitleDraft] = useState('');
+  const [sortBy, setSortBy] = useState<GallerySortOption>(() => {
+    try {
+      const saved = localStorage.getItem(GALLERY_SORT_STORAGE_KEY) as GallerySortOption | null;
+      if (saved && ['curated', 'area', 'year-desc', 'year-asc', 'featured'].includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'curated';
+  });
+  const [viewMode, setViewMode] = useState<GalleryViewMode>(() => {
+    try {
+      const saved = localStorage.getItem(GALLERY_VIEW_STORAGE_KEY) as GalleryViewMode | null;
+      if (saved && ['grid', 'by-area', 'by-year'].includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'grid';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GALLERY_SORT_STORAGE_KEY, sortBy);
+    } catch {
+      // ignore storage errors
+    }
+  }, [sortBy]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GALLERY_VIEW_STORAGE_KEY, viewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [viewMode]);
 
   const isDark = themeMode === 'dark';
+  const isEs = language === 'es';
 
   const currentSectionTitle = data.profile.portfolioSectionTitle || t.gallery.mainTitle;
 
@@ -124,6 +175,147 @@ const MainContent: React.FC = () => {
       return matchTitle || matchClient || matchDesc || matchTools || matchCategory || matchYear;
     });
   }, [data.projects, selectedCategory, selectedYear, selectedTool, searchQuery]);
+
+  const categoryOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    data.categories.forEach((cat, idx) => {
+      const numeric = parseInt(cat.number, 10);
+      map.set(cat.id, Number.isNaN(numeric) ? idx + 1 : numeric);
+    });
+    return map;
+  }, [data.categories]);
+
+  const sortedProjects = useMemo(() => {
+    const indexed = filteredProjects.map((project, idx) => ({ project, idx }));
+    indexed.sort((a, b) => {
+      switch (sortBy) {
+        case 'area': {
+          const aOrder = categoryOrderMap.get(a.project.category) ?? Number.MAX_SAFE_INTEGER;
+          const bOrder = categoryOrderMap.get(b.project.category) ?? Number.MAX_SAFE_INTEGER;
+          if (aOrder !== bOrder) return aOrder - bOrder;
+          const numDiff = compareProjectNumber(a.project.number, b.project.number);
+          if (numDiff !== 0) return numDiff;
+          return a.idx - b.idx;
+        }
+        case 'year-desc': {
+          const yearDiff = parseProjectYear(b.project.year) - parseProjectYear(a.project.year);
+          if (yearDiff !== 0) return yearDiff;
+          const numDiff = compareProjectNumber(a.project.number, b.project.number);
+          if (numDiff !== 0) return numDiff;
+          return a.idx - b.idx;
+        }
+        case 'year-asc': {
+          const aYear = parseProjectYear(a.project.year) || Number.MAX_SAFE_INTEGER;
+          const bYear = parseProjectYear(b.project.year) || Number.MAX_SAFE_INTEGER;
+          if (aYear !== bYear) return aYear - bYear;
+          const numDiff = compareProjectNumber(a.project.number, b.project.number);
+          if (numDiff !== 0) return numDiff;
+          return a.idx - b.idx;
+        }
+        case 'featured': {
+          const aFeat = a.project.featured ? 1 : 0;
+          const bFeat = b.project.featured ? 1 : 0;
+          if (aFeat !== bFeat) return bFeat - aFeat;
+          const yearDiff = parseProjectYear(b.project.year) - parseProjectYear(a.project.year);
+          if (yearDiff !== 0) return yearDiff;
+          return a.idx - b.idx;
+        }
+        case 'curated':
+        default:
+          return a.idx - b.idx;
+      }
+    });
+    return indexed.map((entry) => entry.project);
+  }, [filteredProjects, sortBy, categoryOrderMap]);
+
+  const effectiveViewMode: GalleryViewMode =
+    viewMode === 'by-area' && selectedCategory !== 'todos' ? 'grid' : viewMode;
+
+  const groupedSections = useMemo(() => {
+    if (effectiveViewMode === 'by-area') {
+      const buckets = new Map<string, typeof sortedProjects>();
+      sortedProjects.forEach((project) => {
+        const list = buckets.get(project.category) || [];
+        list.push(project);
+        buckets.set(project.category, list);
+      });
+
+      const sections = data.categories
+        .filter((cat) => buckets.has(cat.id))
+        .map((cat) => {
+          const categoryTrans = (t.categories.items as Record<string, { shortName: string; name: string; description: string }>)[cat.id];
+          const items = [...(buckets.get(cat.id) || [])];
+          return {
+            key: `area-${cat.id}`,
+            badge: cat.number,
+            title: categoryTrans ? categoryTrans.name : cat.name,
+            shortLabel: `${cat.number}. ${categoryTrans ? categoryTrans.shortName : cat.shortName}`,
+            subtitle: categoryTrans ? categoryTrans.description : cat.description,
+            iconName: cat.iconName,
+            projects: items,
+          };
+        });
+
+      // Append any projects whose category ID is no longer in data.categories
+      buckets.forEach((items, catId) => {
+        if (!data.categories.some((c) => c.id === catId)) {
+          sections.push({
+            key: `area-${catId}`,
+            badge: '•',
+            title: catId,
+            shortLabel: catId,
+            subtitle: '',
+            iconName: 'Shapes',
+            projects: items,
+          });
+        }
+      });
+
+      return sections;
+    }
+
+    if (effectiveViewMode === 'by-year') {
+      const buckets = new Map<string, typeof sortedProjects>();
+      sortedProjects.forEach((project) => {
+        const yearNum = parseProjectYear(project.year);
+        const yearKey = yearNum > 0 ? String(yearNum) : (isEs ? 'Sin fecha' : 'Undated');
+        const list = buckets.get(yearKey) || [];
+        list.push(project);
+        buckets.set(yearKey, list);
+      });
+
+      const ascending = sortBy === 'year-asc';
+      const sortedKeys = Array.from(buckets.keys()).sort((a, b) => {
+        const aNum = parseInt(a, 10);
+        const bNum = parseInt(b, 10);
+        const aValid = !Number.isNaN(aNum);
+        const bValid = !Number.isNaN(bNum);
+        if (!aValid && !bValid) return a.localeCompare(b);
+        if (!aValid) return 1;
+        if (!bValid) return -1;
+        return ascending ? aNum - bNum : bNum - aNum;
+      });
+
+      return sortedKeys.map((yearKey) => ({
+        key: `year-${yearKey}`,
+        badge: yearKey,
+        title: yearKey,
+        shortLabel: yearKey,
+        subtitle: '',
+        iconName: '',
+        projects: buckets.get(yearKey) || [],
+      }));
+    }
+
+    return [];
+  }, [effectiveViewMode, sortedProjects, data.categories, sortBy, t, isEs]);
+
+  const scrollToSection = (sectionKey: string) => {
+    const el = document.getElementById(`gallery-section-${sectionKey}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const activeCategoryInfo = useMemo(() => {
     if (selectedCategory === 'todos') return null;
@@ -396,8 +588,48 @@ const MainContent: React.FC = () => {
           </div>
         </div>
 
+        {/* Works Sort & View Mode Toolbar */}
+        {sortedProjects.length > 0 && (
+          <div className="space-y-3" id="gallery-works-top">
+            <GalleryToolbar
+              sortBy={sortBy}
+              onSortChange={setSortBy}
+              viewMode={effectiveViewMode}
+              onViewModeChange={setViewMode}
+              isDark={isDark}
+              language={language}
+              resultCount={sortedProjects.length}
+              showGroupingModes={sortedProjects.length > 1}
+            />
+
+            {/* Quick-jump index when viewing grouped sections */}
+            {groupedSections.length > 1 && (
+              <div className={`flex items-center gap-1.5 flex-wrap text-[11px] px-1`}>
+                <span className={`font-semibold mr-1 ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
+                  {isEs ? 'Ir a:' : 'Jump to:'}
+                </span>
+                {groupedSections.map((sec) => (
+                  <button
+                    key={sec.key}
+                    type="button"
+                    onClick={() => scrollToSection(sec.key)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold border transition-colors cursor-pointer ${
+                      isDark
+                        ? 'bg-white/5 hover:bg-pink-500/15 border-white/10 hover:border-pink-500/40 text-neutral-300 hover:text-pink-300'
+                        : 'bg-white hover:bg-pink-50 border-slate-200 hover:border-pink-300 text-slate-700 hover:text-pink-700'
+                    }`}
+                  >
+                    <span>{sec.shortLabel}</span>
+                    <span className={`text-[10px] opacity-75`}>({sec.projects.length})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Gallery Grid in Bento Arrangement */}
-        {filteredProjects.length === 0 ? (
+        {sortedProjects.length === 0 ? (
           <div className={`backdrop-blur-md rounded-3xl p-12 text-center border max-w-lg mx-auto space-y-4 my-8 ${
             isDark 
               ? 'bg-[#12131a]/80 border-white/10' 
@@ -435,17 +667,99 @@ const MainContent: React.FC = () => {
               )}
             </div>
           </div>
-        ) : (
+        ) : effectiveViewMode === 'grid' ? (
           <motion.div 
             layout
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6"
           >
             <AnimatePresence mode="popLayout">
-              {filteredProjects.map((project, index) => (
+              {sortedProjects.map((project, index) => (
                 <ProjectCard key={project.id} project={project} index={index} />
               ))}
             </AnimatePresence>
           </motion.div>
+        ) : (
+          <div className="space-y-10">
+            {groupedSections.map((section) => {
+              const IconComp = section.iconName ? getCategoryIconComponent(section.iconName) : null;
+              return (
+                <section
+                  key={section.key}
+                  id={`gallery-section-${section.key}`}
+                  className="scroll-mt-44 space-y-4"
+                >
+                  <div className={`flex flex-wrap items-end justify-between gap-2 pb-2.5 border-b ${
+                    isDark ? 'border-white/10' : 'border-slate-200'
+                  }`}>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="px-2.5 py-1 bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-black rounded-lg shadow-sm shrink-0">
+                        {section.badge}
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className={`text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2 ${
+                          isDark ? 'text-white' : 'text-slate-900'
+                        }`}>
+                          {IconComp && <IconComp className="w-4 h-4 text-pink-500 shrink-0" />}
+                          <span className="truncate">{section.title}</span>
+                        </h3>
+                        {section.subtitle && (
+                          <p className={`text-xs mt-0.5 line-clamp-1 ${
+                            isDark ? 'text-neutral-400' : 'text-slate-500'
+                          }`}>
+                            {section.subtitle}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                      isDark
+                        ? 'bg-white/5 border-white/10 text-neutral-300'
+                        : 'bg-slate-100 border-slate-200 text-slate-600'
+                    }`}>
+                      {section.projects.length} {section.projects.length === 1 ? (isEs ? 'trabajo' : 'work') : t.categories.works}
+                    </span>
+                  </div>
+
+                  <motion.div
+                    layout
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6"
+                  >
+                    <AnimatePresence mode="popLayout">
+                      {section.projects.map((project, index) => (
+                        <ProjectCard key={project.id} project={project} index={index} />
+                      ))}
+                    </AnimatePresence>
+                  </motion.div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Quick Back to Top link after long galleries */}
+        {sortedProjects.length > 6 && (
+          <div className="flex justify-center pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                const top = document.getElementById('gallery-works-top');
+                if (top) {
+                  top.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                } else {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                isDark
+                  ? 'bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border-white/10'
+                  : 'bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-900 border-slate-200 shadow-2xs'
+              }`}
+            >
+              <ArrowUp className="w-3.5 h-3.5 text-pink-500" />
+              <span>{isEs ? 'Volver al inicio de trabajos' : 'Back to top of works'}</span>
+            </button>
+          </div>
         )}
 
         {/* Bento Interactive Instructions Banner for Clients / Visitors */}
