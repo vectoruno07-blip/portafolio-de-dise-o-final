@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PortfolioProvider, usePortfolio } from './context/PortfolioContext';
 import { Header } from './components/Header';
@@ -6,15 +6,16 @@ import { PersonalLogo } from './components/PersonalLogo';
 import { CurricularSummary } from './components/CurricularSummary';
 import { CategoryFilter } from './components/CategoryFilter';
 import { ProjectCard } from './components/ProjectCard';
-import { ProjectDetailModal } from './components/ProjectDetailModal';
-import { ClientSummaryModal } from './components/ClientSummaryModal';
-import { EditProjectModal } from './components/EditProjectModal';
-import { EditProfileModal } from './components/EditProfileModal';
-import { AdminAuthModal } from './components/AdminAuthModal';
-import { AutoResponseModal } from './components/AutoResponseModal';
-import { QuoteManagerModal } from './components/QuoteManagerModal';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { Footer } from './components/Footer';
+
+const ProjectDetailModal = lazy(() => import('./components/ProjectDetailModal').then(m => ({ default: m.ProjectDetailModal })));
+const ClientSummaryModal = lazy(() => import('./components/ClientSummaryModal').then(m => ({ default: m.ClientSummaryModal })));
+const EditProjectModal = lazy(() => import('./components/EditProjectModal').then(m => ({ default: m.EditProjectModal })));
+const EditProfileModal = lazy(() => import('./components/EditProfileModal').then(m => ({ default: m.EditProfileModal })));
+const AdminAuthModal = lazy(() => import('./components/AdminAuthModal').then(m => ({ default: m.AdminAuthModal })));
+const AutoResponseModal = lazy(() => import('./components/AutoResponseModal').then(m => ({ default: m.AutoResponseModal })));
+const QuoteManagerModal = lazy(() => import('./components/QuoteManagerModal').then(m => ({ default: m.QuoteManagerModal })));
 import { getCategoryIconComponent } from './components/CategoryManagerModal';
 import {
   GalleryToolbar,
@@ -58,8 +59,15 @@ const MainContent: React.FC = () => {
     resetAdvancedFilters,
     activeAdvancedFiltersCount,
     isEditMode, 
+    viewingProject,
+    editingProject,
     setEditingProject,
+    isSummaryModalOpen,
     setIsSummaryModalOpen,
+    isAutoResponseModalOpen,
+    isQuoteManagerOpen,
+    isProfileModalOpen,
+    isAdminAuthModalOpen,
     themeMode,
     isFocusMode,
     setIsFocusMode,
@@ -810,14 +818,16 @@ const MainContent: React.FC = () => {
         </div>
       )}
 
-      {/* Modals */}
-      <ProjectDetailModal />
-      <ClientSummaryModal />
-      <AutoResponseModal />
-      <QuoteManagerModal />
-      <EditProjectModal />
-      <EditProfileModal />
-      <AdminAuthModal />
+      {/* Lazy-loaded Modals */}
+      <Suspense fallback={null}>
+        {viewingProject && <ProjectDetailModal />}
+        {isSummaryModalOpen && <ClientSummaryModal />}
+        {isAutoResponseModalOpen && <AutoResponseModal />}
+        {isQuoteManagerOpen && <QuoteManagerModal />}
+        {editingProject && <EditProjectModal />}
+        {isProfileModalOpen && <EditProfileModal />}
+        {isAdminAuthModalOpen && <AdminAuthModal />}
+      </Suspense>
 
       {/* Floating WhatsApp Action Widget */}
       <FloatingWhatsAppButton />
